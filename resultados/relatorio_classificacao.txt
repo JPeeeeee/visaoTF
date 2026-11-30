@@ -1,0 +1,18 @@
+TRABALHO DE VISÃO COMPUTACIONAL - UFPR
+Classificador de Carros com ResNet50 (Dataset DVM-CAR)
+============================================================
+Total de imagens utilizadas: 4000
+Treino: 2400 | Validação: 800 | Teste: 800
+Loss no Teste: 0.2584
+Acurácia no Teste: 91.62%
+
+              precision    recall  f1-score   support
+
+       Civic     0.9699    0.8050    0.8798       200
+        Polo     0.8491    0.9000    0.8738       200
+          Q3     0.8894    0.9650    0.9257       200
+    Renegade     0.9707    0.9950    0.9827       200
+
+    accuracy                         0.9163       800
+   macro avg     0.9198    0.9163    0.9155       800
+weighted avg     0.9198    0.9163    0.9155       800
