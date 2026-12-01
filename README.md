@@ -58,17 +58,25 @@ Para treinar usando todas as imagens:
 python3 train_resnet50.py --epochs-head 5 --epochs-finetune 5 --batch-size 32
 ```
 
-*(Opcional)* Para rodar um experimento rápido em CPU limitando o número de amostras por classe:
+*(Opcional)* Para rodar o experimento balanceado com 4.000 imagens (3 épocas no topo + 3 de *fine-tuning*):
 ```bash
-python3 train_resnet50.py --max-per-class 1000 --epochs-head 4 --epochs-finetune 4 --batch-size 32
+python3 train_resnet50.py --max-per-class 1000 --epochs-head 3 --epochs-finetune 3 --batch-size 32
+```
+
+*(Opcional)* Para rodar o estudo de ablação sem *fine-tuning* (6 épocas apenas no topo) e gerar as análises complementares (inspeção de erros e limiar de confiança):
+```bash
+python3 train_resnet50.py --max-per-class 1000 --epochs-head 6 --epochs-finetune 0 --batch-size 32 --output-dir resultados/sem_finetuning
+python3 analisar_experimentos.py
 ```
 
 ---
 
 ## 5. Resultados e Artefatos Gerados para o Relatório
 
-Ao término da execução, o script salva automaticamente na pasta `resultados/`:
+Ao término da execução, os scripts salvam automaticamente na pasta `resultados/`:
 - `resultados/loss_acuracia.png`: Gráficos de curvas de *Loss* e *Acurácia* (treino vs. validação) ao longo das épocas.
 - `resultados/matriz_confusao.png`: Matriz de Confusão avaliada no conjunto de teste (20%).
-- `resultados/relatorio_classificacao.txt`: Métricas detalhadas (*Precision*, *Recall*, *F1-Score* e *Acurácia Geral*) no conjunto de teste.
+- `resultados/comparacao_finetuning.png`: Comparação entre o modelo sem *fine-tuning* (88,25%) e com *fine-tuning* (91,62%).
+- `resultados/exemplos_erros.png`: Prancha qualitativa com exemplos reais de erro no conjunto de teste e graus de confiança.
+- `resultados/relatorio_classificacao.txt`, `comparacao_ablacao.txt` e `analise_erros_limiar.txt`: Métricas detalhadas no teste.
 - `resultados/resnet50_carros.keras`: Modelo ResNet50 treinado e salvo.

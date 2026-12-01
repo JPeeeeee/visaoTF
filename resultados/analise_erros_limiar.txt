@@ -1,0 +1,24 @@
+ANÁLISE DE CONFIANÇA E REJEIÇÃO (MODELO COM FINE-TUNING)
+=================================================================
+Total no teste: 800 | Acertos: 733 | Erros: 67
+Acurácia padrão (sem rejeição): 91.62%
+Confiança média nos acertos:    95.80%
+Confiança média nos erros:      73.96%
+
+Limiar     Aceitas      Rejeitadas   Erros Barrados   Acurácia (Aceitas)  
+------------------------------------------------------------------------
+   50%     792 ( 99.0%)     8 (certas: 5)    3 / 67          91.92%
+   60%     764 ( 95.5%)    36 (certas:19)   17 / 67          93.46%
+   70%     730 ( 91.2%)    70 (certas:38)   32 / 67          95.21%
+   80%     706 ( 88.2%)    94 (certas:55)   39 / 67          96.03%
+
+PARES DE ERRO MAIS FREQUENTES:
+  - Civic -> Polo: 29 casos (confiança média: 76.2%)
+  - Polo -> Q3: 14 casos (confiança média: 68.5%)
+  - Civic -> Q3: 10 casos (confiança média: 69.7%)
+  - Polo -> Renegade: 5 casos (confiança média: 81.3%)
+  - Q3 -> Civic: 3 casos (confiança média: 81.0%)
+  - Q3 -> Polo: 3 casos (confiança média: 75.1%)
+  - Polo -> Civic: 1 casos (confiança média: 53.4%)
+  - Q3 -> Renegade: 1 casos (confiança média: 69.8%)
+  - Renegade -> Civic: 1 casos (confiança média: 90.2%)

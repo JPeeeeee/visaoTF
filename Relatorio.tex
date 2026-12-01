@@ -1,0 +1,378 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{float}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!70!black,
+    pdftitle={Classificação de Modelos de Carros com ResNet50},
+    pdfauthor={João Pedro Vieira Santos; Marcelo Eduardo Marques; Pedro Henrique Gurski; Ulisses Curvello Ferreira}
+}
+
+\lstset{
+    language=Python,
+    basicstyle=\ttfamily\small,
+    backgroundcolor=\color{gray!10},
+    frame=single,
+    rulecolor=\color{gray!40},
+    breaklines=true,
+    showstringspaces=false,
+    tabsize=4
+}
+
+\begin{document}
+
+% -------------------------------------------------------------------
+% CAPA (mantenha sua capa original com o fundo da UFPR no Overleaf)
+% -------------------------------------------------------------------
+\begin{titlepage}
+    \centering
+    \vspace*{2.5cm}
+    {\Large \textbf{Classificação de Modelos de Carros com ResNet50}\par}
+    \vspace{0.5cm}
+    {\large Trabalho Final $\mid$ Visão Computacional\par}
+    \vspace{0.8cm}
+    {\normalsize Visão Computacional\par}
+    {\normalsize Universidade Federal do Paraná\par}
+    \vspace{3cm}
+    {\large \textbf{João Pedro Vieira Santos}\par}
+    \vspace{1cm}
+    {\large \textbf{Marcelo Eduardo Marques}\par}
+    \vspace{1cm}
+    {\large \textbf{Pedro Henrique Gurski}\par}
+    \vspace{1cm}
+    {\large \textbf{Ulisses Curvello Ferreira}\par}
+    \vfill
+    {\normalsize Curitiba, 1 de dezembro de 2026\par}
+\end{titlepage}
+
+% -------------------------------------------------------------------
+% 1. INTRODUÇÃO
+% -------------------------------------------------------------------
+\section{Introdução}
+
+Reconhecer veículos automaticamente por imagem é um problema clássico de visão computacional, bastante usado em monitoramento de trânsito, segurança pública e plataformas de venda de automóveis. Na prática, diferenciar \emph{modelos} específicos de carros é bem mais difícil do que apenas detectar que existe um veículo na cena: carros de marcas diferentes costumam ter silhuetas parecidas e aparecem sob iluminação e ângulos variados, então a rede precisa aprender a olhar para detalhes menores, como o desenho dos faróis, a grade frontal e o formato da carroceria.
+
+Neste trabalho, reproduzimos e adaptamos a ideia do artigo \emph{``Um sistema para reconhecimento de carros utilizando Deep Learning''}~\cite{santos2025}, desenvolvido na Universidade Presbiteriana Mackenzie. No trabalho original, os autores montaram uma arquitetura em cascata: primeiro dois classificadores binários ($\text{Civic} \times \text{Polo}$ e $\text{Q3} \times \text{Renegade}$) e, em seguida, redes específicas para prever ano e cor de cada veículo, integrando tudo em uma interface web com Flask.
+
+Para o nosso projeto, decidimos simplificar essa abordagem e testar um caminho mais direto: treinamos \textbf{um único modelo ResNet50} via \emph{transfer learning} para classificar diretamente os quatro modelos de carro (\textbf{Honda Civic}, \textbf{Volkswagen Polo}, \textbf{Audi Q3} e \textbf{Jeep Renegade}) usando a base pública DVM-CAR~\cite{huang2022}.
+
+Nossos principais objetivos foram:
+\begin{enumerate}
+    \item[(i)] implementar todo o pipeline de extração de dados, pré-processamento, treinamento e avaliação;
+    \item[(ii)] medir o desempenho do modelo único em um conjunto de teste separado e compará-lo contra uma versão sem \emph{fine-tuning} (estudo de ablação); e
+    \item[(iii)] inspecionar visualmente os erros da rede e avaliar o impacto de um limiar de confiança para rejeição de predições incertas.
+\end{enumerate}
+
+O código-fonte completo do projeto está disponível em nosso \href{https://github.com/JPeeeeee/visaoTF}{Repositório no GitHub}.
+
+% -------------------------------------------------------------------
+% 2. BASE DE DADOS
+% -------------------------------------------------------------------
+\section{Base de Dados}
+
+Utilizamos o dataset público \textbf{DVM-CAR}~\cite{huang2022}, criado a partir de anúncios automotivos no Reino Unido, que reúne mais de 1,4 milhão de fotos de 899 modelos de carros em resolução $300 \times 300$ pixels, organizadas em pastas no formato \texttt{Marca/Modelo/Ano/Cor/arquivo.jpg}. Para manter a comparação com o artigo base, filtramos as mesmas quatro classes utilizadas pelos autores, totalizando 21.964 imagens disponíveis (Tabela~\ref{tab:dataset}).
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Classes selecionadas do DVM-CAR e total de imagens disponíveis.}
+    \label{tab:dataset}
+    \begin{tabular}{@{}llr@{}}
+        \toprule
+        \textbf{Marca / Modelo} & \textbf{Classe} & \textbf{Imagens} \\
+        \midrule
+        Honda Civic     & \texttt{Civic}    & 5.353 \\
+        Volkswagen Polo & \texttt{Polo}     & 5.997 \\
+        Audi Q3         & \texttt{Q3}       & 8.241 \\
+        Jeep Renegade   & \texttt{Renegade} & 2.373 \\
+        \midrule
+        \textbf{Total}  &                   & \textbf{21.964} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\paragraph{Download seletivo.}
+Um problema prático logo no início foi o tamanho do arquivo oficial do DVM-CAR no Figshare (DOI \href{https://doi.org/10.6084/m9.figshare.19586296}{\texttt{10.6084/m9.figshare.19586296}}), que passa de 14,6~GB. Como só precisávamos de quatro carros, baixar e descompactar tudo seria inviável. Para contornar isso, escrevemos o script \texttt{download\_dataset.py}: aproveitando que o arquivo é um \texttt{ZIP64}, fazemos requisições HTTP \emph{Range} para ler apenas o \emph{Central Directory} no final do arquivo, descobrimos exatamente em quais intervalos de bytes cada marca/modelo está salvo e baixamos somente esses trechos. Com isso, reduzimos o download para cerca de \textbf{222~MB}, mantendo a árvore de pastas original.
+
+\paragraph{Subconjunto usado nos testes.}
+Para conseguir treinar e rodar mais de um experimento em tempo viável nas nossas máquinas (em CPU), montamos um subconjunto com \textbf{4.000 imagens} (1.000 por classe, cerca de 18\% do total extraído), sorteadas com semente fixa para garantir reprodutibilidade. Além de agilizar bastante o treinamento, essa amostragem já resolveu de tabela o desbalanceamento da base original --- onde o Audi Q3 tinha quase 3,5 vezes mais fotos que o Jeep Renegade.
+
+% -------------------------------------------------------------------
+% 3. METODOLOGIA
+% -------------------------------------------------------------------
+\section{Metodologia}
+
+\subsection{Pré-processamento e divisão dos dados}
+
+Primeiro, varremos os diretórios locais e montamos um \texttt{DataFrame} no \texttt{pandas} guardando o caminho da imagem, a classe, o ano e a cor. Em seguida, dividimos os dados de forma \textbf{estratificada por classe} na proporção \textbf{60\% treino, 20\% validação e 20\% teste} (com \texttt{SEED = 42}), fazendo duas chamadas seguidas da função \texttt{train\_test\_split} (primeiro separamos 60/40 e depois dividimos os 40\% restantes meio a meio). Nas 4.000 imagens do experimento, ficamos com 2.400 imagens para treino, 800 para validação e 800 para teste (exatamente 200 por classe no teste).
+
+No pipeline do TensorFlow (\texttt{tf.data}), cada imagem é lida, redimensionada de $300 \times 300$ para $224 \times 224$ pixels (tamanho esperado pela ResNet50) e normalizada pela função \texttt{preprocess\_input} do próprio Keras. Apenas no conjunto de treino, antes da normalização, aplicamos \emph{data augmentation} para dar mais variedade às amostras e reduzir o risco de \emph{overfitting} (Tabela~\ref{tab:aug}). Os conjuntos de validação e teste passam apenas pelo redimensionamento e normalização.
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Transformações de \emph{data augmentation} aplicadas no treino.}
+    \label{tab:aug}
+    \begin{tabular}{@{}ll@{}}
+        \toprule
+        \textbf{Camada Keras} & \textbf{Configuração} \\
+        \midrule
+        \texttt{RandomFlip}       & espelhamento horizontal \\
+        \texttt{RandomRotation}   & fator 0,08 (aprox.\ $\pm 29^\circ$) \\
+        \texttt{RandomZoom}       & fator 0,10 \\
+        \texttt{RandomBrightness} & fator 0,10 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Arquitetura do modelo}
+
+Usamos como base (\emph{backbone}) a \textbf{ResNet50}~\cite{he2016} pré-treinada na ImageNet~\cite{deng2009}, descartando a camada final original de mil classes (\texttt{include\_top=False}). Por cima das features extraídas pela ResNet, empilhamos um cabeçalho de classificação bem enxuto:
+\begin{enumerate}
+    \item \texttt{GlobalAveragePooling2D}, que achata o mapa de ativação de $7 \times 7 \times 2048$ em um vetor de 2048 valores;
+    \item \texttt{Dense(256, activation="relu")}, para combinar essas características;
+    \item \texttt{Dropout(0.3)}, desligando 30\% dos neurônios no treino para regularizar; e
+    \item \texttt{Dense(4, activation="softmax")}, gerando a probabilidade para cada um dos quatro carros.
+\end{enumerate}
+
+Esse topo novo soma por volta de 525 mil parâmetros treináveis, contra cerca de 23,5 milhões de parâmetros do backbone da ResNet50. Compilamos a rede com o otimizador Adam~\cite{kingma2015} e a função de perda \emph{categorical cross-entropy}.
+
+\begin{lstlisting}
+base_model = ResNet50(weights="imagenet", include_top=False,
+                      input_shape=(224, 224, 3))
+base_model.trainable = False
+x = base_model(inputs, training=False)
+x = layers.GlobalAveragePooling2D()(x)
+x = layers.Dense(256, activation="relu")(x)
+x = layers.Dropout(0.3)(x)
+outputs = layers.Dense(4, activation="softmax")(x)
+\end{lstlisting}
+
+\subsection{Treinamento em duas fases e estudo de ablação}
+
+Seguindo a abordagem clássica de \emph{transfer learning}~\cite{yosinski2014}, dividimos o treinamento principal em duas etapas (totalizando 6 épocas, com \emph{batch size} de 32 e semente global 42):
+\begin{itemize}
+    \item \textbf{Fase 1 -- Treino do topo (3 épocas):} mantemos toda a ResNet50 congelada e treinamos apenas as camadas novas que adicionamos no final, usando \emph{learning rate} de $10^{-3}$. Fazemos isso porque os pesos do topo começam aleatórios; se descongelássemos a rede inteira logo de cara, os gradientes altos do início bagunçariam os filtros pré-treinados da ImageNet.
+    \item \textbf{Fase 2 -- \emph{Fine-tuning} (3 épocas):} descongelamos as últimas 40 camadas da ResNet50 para ajustar os filtros de mais alto nível aos detalhes dos carros, baixando o \emph{learning rate} para $10^{-4}$. Tomamos o cuidado de manter as camadas de \emph{BatchNormalization} congeladas mesmo nesse trecho, evitando que as médias e variâncias aprendidas na ImageNet oscilassem por conta do nosso \emph{batch} de 32 imagens.
+\end{itemize}
+
+Para verificar se descongelar parte da ResNet50 realmente compensava o custo extra de treino, também rodamos um \textbf{experimento de ablação (Sem \emph{Fine-Tuning})}: treinamos a mesma arquitetura pelas mesmas \textbf{6 épocas} mantendo o backbone 100\% congelado do início ao fim (apenas extração de características da ImageNet), usando exatamente a mesma divisão de dados.
+
+\subsection{Avaliação e limiar de confiança}
+
+Avaliamos ambos os modelos nas 800 imagens isoladas do conjunto de teste com \emph{loss}, acurácia geral, \emph{precision}, \emph{recall}, \emph{F1-score} e matriz de confusão (\texttt{scikit-learn}). Além disso, analisamos a probabilidade máxima devolvida pelo \texttt{softmax} em cada predição para testar o mecanismo de rejeição por limiar de confiança (incluindo o corte de $< 50\%$ usado no artigo de referência e cortes mais rigorosos de $60\%$, $70\%$ e $80\%$).
+
+% -------------------------------------------------------------------
+% 4. RESULTADOS
+% -------------------------------------------------------------------
+\section{Resultados}
+
+\subsection{Curvas de treinamento}
+
+A Figura~\ref{fig:curvas} mostra a evolução da \emph{loss} e da acurácia tanto no treino quanto na validação durante as 6 épocas do modelo principal (com \emph{fine-tuning}).
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.96\textwidth]{resultados/loss_acuracia.png}
+    \caption{Curvas de \emph{loss} e acurácia de treino e validação ao longo das 6 épocas.}
+    \label{fig:curvas}
+\end{figure}
+
+Ao longo das épocas, a acurácia de treino subiu de aproximadamente 65\% para 96\%, enquanto a de validação avançou de 86\% para cerca de 93\%. Dois pontos chamam atenção nas curvas:
+\begin{itemize}
+    \item Nas primeiras épocas, a validação aparece melhor que o treino. Isso é esperado porque no treino o modelo enfrenta \emph{data augmentation} e \emph{dropout} ativos (o que deixa a tarefa mais difícil), além de a métrica de treino ser calculada como a média ao longo dos \emph{batches} da época, enquanto a validação roda com a rede já atualizada ao final dela.
+    \item Na época 4 há uma oscilação na curva de treino, que coincide exatamente com o início do \emph{fine-tuning}, quando as últimas 40 camadas voltam a ser ajustadas. Na época 6, a \emph{loss} de validação sobe de $\sim$0,17 para 0,25 enquanto a de treino segue caindo --- um primeiro sinal de \emph{overfitting}, indicando que o melhor ponto de validação ocorreu na época 5.
+\end{itemize}
+
+\subsection{Desempenho no conjunto de teste}
+
+Avaliando nas 800 imagens separadas para teste, o modelo com \emph{fine-tuning} alcançou \textbf{91,62\% de acurácia} e \emph{loss} de \textbf{0,2584}. A Tabela~\ref{tab:metricas} resume o desempenho individual em cada classe.
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Métricas por classe no conjunto de teste --- modelo com \emph{fine-tuning} (200 imagens por classe).}
+    \label{tab:metricas}
+    \begin{tabular}{@{}lcccc@{}}
+        \toprule
+        \textbf{Classe} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-score} & \textbf{Suporte} \\
+        \midrule
+        Civic       & 0,9699 & 0,8050 & 0,8798 & 200 \\
+        Polo        & 0,8491 & 0,9000 & 0,8738 & 200 \\
+        Q3          & 0,8894 & 0,9650 & 0,9257 & 200 \\
+        Renegade    & 0,9707 & 0,9950 & 0,9827 & 200 \\
+        \midrule
+        Média macro & 0,9198 & 0,9163 & 0,9155 & 800 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Estudo de ablação: Com vs.\ Sem \emph{Fine-Tuning}}
+
+A Tabela~\ref{tab:ablacao} e a Figura~\ref{fig:ablacao} comparam o modelo treinado apenas no topo (ResNet50 congelada por 6 épocas) com o nosso modelo em duas fases (3 épocas no topo + 3 épocas de \emph{fine-tuning}).
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Comparação no conjunto de teste (800 imagens) entre manter a ResNet50 congelada (6 épocas só topo) e aplicar \emph{fine-tuning} (3 + 3 épocas).}
+    \label{tab:ablacao}
+    {\small
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{}lccccc@{}}
+        \toprule
+        \textbf{Abordagem} & \textbf{Acurácia} & \textbf{Loss} & \textbf{Erros} & \textbf{Civic$\rightarrow$Polo} & \textbf{F1 Macro} \\
+        \midrule
+        Sem \emph{Fine-Tuning} & 88,25\%          & 0,3504          & 94          & 39          & 0,8816          \\
+        Com \emph{Fine-Tuning} & \textbf{91,62\%} & \textbf{0,2584} & \textbf{67} & \textbf{29} & \textbf{0,9155} \\
+        \bottomrule
+    \end{tabular}
+    }
+\end{table}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.96\textwidth]{resultados/comparacao_finetuning.png}
+    \caption{Esquerda: matriz de confusão do modelo sem \emph{fine-tuning} (88,25\%). Direita: evolução do \emph{F1-score} por classe ao descongelar as últimas 40 camadas da ResNet50.}
+    \label{fig:ablacao}
+\end{figure}
+
+O experimento mostra um comportamento bem interessante:
+\begin{itemize}
+    \item No \textbf{Jeep Renegade}, usar apenas os pesos congelados da ImageNet já entregava um \emph{F1-score} de \textbf{97,7\%} (subindo para 98,3\% com \emph{fine-tuning}). Ou seja, filtros genéricos de forma e borda já bastam para separar um SUV quadrado dos demais.
+    \item Já nas classes mais parecidas entre si, o \emph{fine-tuning} fez toda a diferença: reduziu o total de erros de 94 para 67 (\textbf{queda de 28,7\% nos erros}), subindo o \emph{F1-score} do \textbf{Civic} de 82,9\% para \textbf{88,0\%} (+5,1~p.p., com o \emph{recall} saltando de 72,5\% para 80,5\%) e o do \textbf{Polo} de 82,7\% para \textbf{87,4\%} (+4,7~p.p.). Isso confirma que ajustar as camadas finais da ResNet foi essencial para a rede focar nos detalhes finos de faróis e grade.
+\end{itemize}
+
+\subsection{Matriz de confusão e inspeção visual dos erros}
+
+A Figura~\ref{fig:cm} traz a matriz de confusão do modelo principal (733 acertos e 67 erros em 800 imagens).
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.65\textwidth]{resultados/matriz_confusao.png}
+    \caption{Matriz de confusão do modelo com \emph{fine-tuning} no conjunto de teste.}
+    \label{fig:cm}
+\end{figure}
+
+Olhando os números de cada classe na matriz:
+\begin{itemize}
+    \item \textbf{Renegade} foi a classe mais fácil (199 acertos em 200; \emph{F1} de 0,98).
+    \item \textbf{Civic} teve alta \emph{precision} (97,0\%), mas o menor \emph{recall} (80,5\%): 29 Civics foram previstos como Polo e 10 como Q3.
+    \item \textbf{Polo} ficou com \emph{precision} menor (84,9\%) justamente por receber esses 29 Civics, sendo $\text{Civic} \rightarrow \text{Polo}$ o erro mais comum do teste.
+    \item \textbf{Q3} teve ótimo \emph{recall} (96,5\%), mas atraiu 14 Polos e 10 Civics (\emph{precision} de 88,9\%).
+\end{itemize}
+
+À primeira vista, parecia estranho a rede confundir tanto um Honda Civic (que no Brasil conhecemos como um sedã comprido de três volumes) com um Volkswagen Polo (hatch compacto). Para entender o porquê, escrevemos um script de inspeção (\texttt{analisar\_experimentos.py}) e abrimos as fotos reais que o modelo errou (Figura~\ref{fig:erros}).
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.96\textwidth]{resultados/exemplos_erros.png}
+    \caption{Exemplos reais de imagens classificadas incorretamente no conjunto de teste, com rótulo verdadeiro, classe prevista, grau de confiança e ano/cor do veículo.}
+    \label{fig:erros}
+\end{figure}
+
+A inspeção visual explicou imediatamente os dois principais tipos de erro:
+\begin{enumerate}
+    \item \textbf{O ``efeito Civic europeu'':} como o DVM-CAR foi coletado no mercado britânico, boa parte dos Honda Civics do dataset (especialmente gerações de 2005 a 2014, como nos exemplos da linha superior da Figura~\ref{fig:erros}) são da \textbf{carroceria hatchback de 5 portas} vendida na Europa --- um carro curto, sem porta-malas saliente e com proporções muito próximas às de um Volkswagen Polo! Em vários desses casos, a rede cravou \texttt{Polo} com mais de 99\% de confiança.
+    \item \textbf{Fotos de anúncio com portas e porta-malas abertos:} nos erros envolvendo o Audi Q3 (linha inferior da Figura~\ref{fig:erros}, como o Polo vermelho 2019 e o Civic vermelho 2005), aparecem fotos típicas de concessionária com capô, portas e tampa traseira totalmente abertos. Isso altera completamente o contorno externo do veículo e deixa a silhueta mais alta, levando o modelo a chutar um SUV (\texttt{Q3}).
+\end{enumerate}
+
+\subsection{Análise de confiança e limiar de rejeição}
+
+Também medimos quão bem calibrada é a confiança da camada \texttt{softmax} do nosso classificador. Nas 733 imagens que o modelo acertou, a confiança média foi de \textbf{95,80\%}; já nas 67 imagens em que errou, a confiança média caiu para \textbf{73,96\%}. A Tabela~\ref{tab:limiar} mostra o efeito de descartar predições abaixo de diferentes limiares de confiança.
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Impacto da rejeição por limiar de confiança no conjunto de teste (800 imagens).}
+    \label{tab:limiar}
+    {\small
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{}ccccc@{}}
+        \toprule
+        \textbf{Limiar} & \textbf{Aceitas} & \textbf{Rejeitadas} & \textbf{Erros Barrados} & \textbf{Acurácia (Aceitas)} \\
+        \midrule
+        Sem corte     & 800 (100,0\%)        & 0           & 0 / 67           & 91,62\%          \\
+        50\%          & 792 (99,0\%)         & 8           & 3 / 67           & 91,92\%          \\
+        60\%          & 764 (95,5\%)         & 36          & 17 / 67          & 93,46\%          \\
+        \textbf{70\%} & \textbf{730 (91,2\%)} & \textbf{70} & \textbf{32 / 67} & \textbf{95,21\%} \\
+        80\%          & 706 (88,2\%)         & 94          & 39 / 67          & 96,03\%          \\
+        \bottomrule
+    \end{tabular}
+    }
+\end{table}
+
+Testando o corte de \textbf{50\%} usado no artigo base, notamos que ele barra apenas 8 imagens (3 erros, como as fotos com portas abertas da Figura~\ref{fig:erros}), subindo a acurácia só para 91,92\%. A explicação é matemática: no artigo original, os classificadores de modelo eram \emph{binários} (onde 50\% significa dúvida total entre duas classes); já no nosso \texttt{softmax} de \textbf{quatro classes}, o chute aleatório é 25\%, então mesmo quando a rede está em dúvida entre dois carros ela facilmente atribui 45\%--55\% para um deles. Subindo o limiar para \textbf{70\%}, conseguimos um ponto de equilíbrio bem mais útil: barramos quase metade dos erros (32 de 67) e elevamos a acurácia para \textbf{95,21\%}, mantendo mais de 91\% das fotos válidas.
+
+% -------------------------------------------------------------------
+% 5. DISCUSSÃO E LIMITAÇÕES
+% -------------------------------------------------------------------
+\section{Discussão e Limitações}
+
+Os experimentos complementares ajudaram a validar nossas escolhas de projeto, mas ainda existem limitações importantes que precisam ser consideradas:
+\begin{itemize}
+    \item \textbf{Amostra reduzida e poucas épocas:} treinamos com 18\% das imagens disponíveis (4.000 de 21.964) e por 6 épocas por restrição de tempo em CPU. Os 91,62\% servem como um piso sólido do que a abordagem alcança; o script já aceita rodar com todas as 21.964 imagens em GPU.
+    \item \textbf{Possível vazamento de dados (\emph{data leakage}) entre partições:} a divisão 60/20/20 foi feita por imagem individual. Como o DVM-CAR traz várias fotos do mesmo anúncio/exemplar físico em ângulos diferentes (identificados por um ID de anúncio no nome do arquivo), fotos do mesmo carro podem cair tanto no treino quanto no teste, facilitando a classificação. Uma avaliação mais rigorosa deve agrupar as imagens por ID de anúncio antes do \emph{split}.
+    \item \textbf{Execução única:} não rodamos validação cruzada (\emph{k-fold}) nem múltiplas sementes além de \texttt{SEED = 42}, então pequenas diferenças entre classes estão sujeitas à variância da amostragem.
+    \item \textbf{Comparação indireta com o artigo base:} o artigo do Mackenzie usa cascata de modelos binários e prevê também ano e cor, enquanto nossa rede foca em resolver os quatro modelos em um passo só; por isso, os números não são diretamente equivalentes.
+    \item \textbf{Conjunto fechado de classes:} mesmo usando o limiar de 70\% para rejeitar predições incertas, redes com \texttt{softmax} ainda podem atribuir confiança alta para modelos de carros que não pertencem às quatro classes treinadas (\emph{open-set recognition}).
+\end{itemize}
+
+Como trabalhos futuros, os passos mais diretos são: treinar com as 21.964 imagens usando \emph{Early Stopping} (salvando automaticamente o melhor ponto de validação, como na época 5) e refazer a divisão agrupada pelo identificador do anúncio do DVM-CAR para medir o desempenho livre de vazamento.
+
+% -------------------------------------------------------------------
+% 6. CONCLUSÃO
+% -------------------------------------------------------------------
+\section{Conclusão}
+
+Neste trabalho, mostramos que um único modelo ResNet50 treinado com \emph{transfer learning} resolve de forma simples e eficiente a classificação de quatro modelos de carros do dataset DVM-CAR, atingindo \textbf{91,62\% de acurácia} no conjunto de teste com 4.000 imagens e 6 épocas. O estudo de ablação comprovou a importância do \emph{fine-tuning} das últimas 40 camadas, que elevou a acurácia de 88,25\% para 91,62\% e cortou quase 30\% dos erros nos modelos mais parecidos.
+
+Além disso, a inspeção qualitativa revelou que a principal confusão da rede ($\text{Civic} \rightarrow \text{Polo}$) se explica pela presença da versão hatchback europeia do Honda Civic no dataset britânico, cuja carroceria compacta lembra muito a do Polo, além de fotos atípicas com portas e capô abertos. Por fim, demonstramos que ajustar o limiar de rejeição de 50\% para 70\% (adequando o corte ao \texttt{softmax} de quatro classes) permite elevar a acurácia para \textbf{95,21\%} retendo mais de 91\% das imagens avaliadas.
+
+% -------------------------------------------------------------------
+% REFERÊNCIAS
+% -------------------------------------------------------------------
+\begin{thebibliography}{9}
+
+\bibitem{santos2025}
+SANTOS, F.~N.; UEMATSU, L.; OLIVEIRA, I.~C.~A.
+\emph{Um sistema para reconhecimento de carros utilizando Deep Learning}.
+Universidade Presbiteriana Mackenzie, 2025.
+
+\bibitem{huang2022}
+HUANG, J.; CHEN, B.; LUO, L.; YUE, S.; OUNIS, I.
+DVM-CAR: A large-scale automotive dataset for visual marketing research and applications.
+In: \emph{IEEE International Conference on Big Data}, 2022.
+DOI: \href{https://doi.org/10.6084/m9.figshare.19586296}{10.6084/m9.figshare.19586296}.
+
+\bibitem{he2016}
+HE, K.; ZHANG, X.; REN, S.; SUN, J.
+Deep residual learning for image recognition.
+In: \emph{IEEE Conference on Computer Vision and Pattern Recognition (CVPR)}, 2016.
+
+\bibitem{deng2009}
+DENG, J.; DONG, W.; SOCHER, R.; LI, L.-J.; LI, K.; FEI-FEI, L.
+ImageNet: a large-scale hierarchical image database.
+In: \emph{IEEE CVPR}, 2009.
+
+\bibitem{kingma2015}
+KINGMA, D.~P.; BA, J.
+Adam: a method for stochastic optimization.
+In: \emph{International Conference on Learning Representations (ICLR)}, 2015.
+
+\bibitem{yosinski2014}
+YOSINSKI, J.; CLUNE, J.; BENGIO, Y.; LIPSON, H.
+How transferable are features in deep neural networks?
+In: \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2014.
+
+\end{thebibliography}
+
+\end{document}
